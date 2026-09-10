@@ -1,0 +1,5 @@
+# recon.sh runs on Linux/WSL. CRLF line endings break the shebang
+# ("bash\r: bad interpreter"), so force LF regardless of platform or
+# the checkout machine's core.autocrlf setting.
+* text=auto eol=lf
+*.sh text eol=lf

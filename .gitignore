@@ -1,0 +1,45 @@
+# ----------------------------------------------------------------------
+# Scan output. Contains client hostnames, live URLs, and findings -
+# never commit this.
+# ----------------------------------------------------------------------
+recon_*/
+*.log
+
+# ----------------------------------------------------------------------
+# Credentials. TELEGRAM_BOT_TOKEN, SHODAN_API_KEY, GITHUB_TOKEN and the
+# like belong in an untracked env file you source, not in the repo.
+# ----------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+env.sh
+*.env
+secrets/
+*_token
+*.pem
+*.key
+
+# ----------------------------------------------------------------------
+# Target lists. A scope file names who you are testing; keep it private
+# unless the program is public. Delete this block if you want it tracked.
+# ----------------------------------------------------------------------
+scope.txt
+targets.txt
+domains.txt
+
+# ----------------------------------------------------------------------
+# Tooling and editor noise
+# ----------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
