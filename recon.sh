@@ -279,8 +279,11 @@ fi
 # Tool checks
 # ----------------------------------------------------------------------
 REQUIRED_TOOLS=(subfinder assetfinder katana httpx shodan uro nuclei trufflehog
-                jsecrets curl jq sed grep sort uniq tee awk xargs)
-OPTIONAL_TOOLS=(gau waybackurls dnsx gf dalfox subjs)
+                curl jq sed grep sort uniq tee awk xargs)
+# jsecrets is optional: steps 17 (nuclei exposures) and 18 (SecretFinder)
+# already cover JS secret extraction, so a missing jsecrets costs a third
+# overlapping engine rather than a capability.
+OPTIONAL_TOOLS=(gau waybackurls dnsx gf dalfox subjs jsecrets)
 
 MISSING=()
 for tool in "${REQUIRED_TOOLS[@]}"; do
@@ -594,9 +597,17 @@ step_extract_js() {
 # Step 7: jsecrets over the JS list
 # ----------------------------------------------------------------------
 step_jsecrets() {
-    if dry_note "jsecrets < $JSF_FILE -> $JSOUT_FILE"; then return 0; fi
+    if has jsecrets; then
+        if dry_note "jsecrets < $JSF_FILE -> $JSOUT_FILE"; then return 0; fi
+    else
+        if dry_note "jsecrets NOT installed - step will be skipped"; then return 0; fi
+    fi
 
     : > "$JSOUT_FILE"
+    if ! has jsecrets; then
+        warn "  jsecrets not installed - skipping (SecretFinder and nuclei exposures still cover JS)"
+        return 0
+    fi
     if [[ ! -s "$JSF_FILE" ]]; then
         warn "  No JS files to scan"
         return 0
