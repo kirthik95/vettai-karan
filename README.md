@@ -49,7 +49,6 @@ The script exits before doing anything if any of these is missing.
 | `uro` | URL deduplication |
 | `nuclei` | XSS fuzzing, JS exposures, main vulnerability scan |
 | `trufflehog` | GitHub org secret scanning |
-| `jsecrets` | Secret extraction from JS URLs |
 | `curl` `jq` | crt.sh, Wayback CDX, Telegram |
 | `sed` `grep` `sort` `uniq` `tee` `awk` `xargs` | Standard userland |
 
@@ -66,6 +65,7 @@ continues.
 | `gf` | Tags URLs by vuln class; `gf/xss.txt` narrows the fuzzing surface | XSS steps fuzz the entire URL list instead |
 | `dalfox` | Second XSS engine alongside nuclei | Step 14 skipped entirely |
 | `subjs` | Pulls `<script src>` references off live hosts | Fewer JS files found — only what the crawler saw |
+| `jsecrets` | Third secret-extraction engine over the JS list | Step 7 skipped; SecretFinder and nuclei exposures still cover JS |
 
 SecretFinder is a Python script rather than a binary, configured through
 `SECRETFINDER_PATH` (see [Configuration](#configuration)).
@@ -106,11 +106,15 @@ curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scr
   | sh -s -- -b /usr/local/bin
 ```
 
-### jsecrets
+### jsecrets (optional)
 
-```bash
-go install -v github.com/kryptn/jsecrets@latest   # or your preferred build
-```
+`jsecrets` has no single canonical upstream. If you already have a build you
+trust, put it on your `PATH` and step 7 will use it. Otherwise leave it out —
+the step warns and skips, and steps 17 and 18 cover the same ground.
+
+Do not install it from a repository you have not vetted. The name is generic
+enough to be worth typosquatting, and this pipeline runs with your Shodan key
+and any tokens in the environment.
 
 ### gf patterns
 
@@ -168,7 +172,7 @@ Everything is environment-overridable. Nothing needs editing inside the script.
 | Variable | Default | Effect |
 |---|---|---|
 | `THREADS` | `50` | Internal threads for httpx and nuclei |
-| `RATE` | `150` | Requests per second cap across httpx, nuclei, katana |
+| `RATE` | `30` | Requests per second cap across httpx, nuclei, katana |
 | `TIMEOUT` | `10` | Per-request timeout, seconds |
 | `PARALLEL_JOBS` | `8` | `xargs -P` fan-out for per-domain work |
 | `KATANA_DEPTH` | `3` | Crawl depth |
@@ -282,7 +286,7 @@ invalidates it immediately.
 | `-g <orgs>` | Comma-separated GitHub orgs for TruffleHog |
 | `-o <dir>` | Output directory. Default `recon_<timestamp>` |
 | `-c <n>` | Parallel jobs for per-domain fan-out |
-| `-R <n>` | Requests per second |
+| `-R <n>` | Requests per second. Default 30 |
 | `-r` | Resume, skipping steps already complete |
 | `-n` | Dry run — print the plan, send nothing |
 | `-h` | Help |
@@ -342,7 +346,7 @@ export NUCLEI_TEMPLATES_DIR=~/nuclei-templates
 | 4 | Crawling and archives | katana, gau/waybackurls/CDX | `httpx.txt`, targets | `urls.txt` |
 | 5 | JS discovery | subjs *(optional)* | `httpx.txt` | `subjs.txt` |
 | 6 | JS extraction | grep | `urls.txt` + `subjs.txt` | `jsf.txt` |
-| 7 | Secret scan | jsecrets | `jsf.txt` | `jsecrets_output.txt` |
+| 7 | Secret scan | jsecrets *(optional)* | `jsf.txt` | `jsecrets_output.txt` |
 | 8 | IP enumeration | shodan | targets | `ip.txt` |
 | 9 | IP probing | httpx | `ip.txt` | `ip-httpx.txt`, `MAJOR-HTTPX.txt` |
 | 10 | IP crawling | katana, uro | `ip-httpx.txt` | `IP-uro.txt`, `IPjs.txt` |
@@ -452,9 +456,11 @@ That is expected on directories from an earlier version, not an error.
 ## Tuning
 
 **Rate limiting.** `RATE` (or `-R`) caps requests per second for httpx, nuclei,
-and katana. The default of 150 is comfortable for most programs and too fast for
-some. When a program specifies a limit, set it below that — `-R 20 -c 2` is a
-safe posture for a strict one.
+and katana. The default is a deliberately conservative **30** — slow, but
+unlikely to get you rate-limited, blocked, or flagged as an attack on a target
+you have not scanned before. Raise it with `-R` once you know how the target
+behaves and the program permits it. When a program states a limit, stay below
+it; `-R 10 -c 2` is a safe posture for a strict one.
 
 **Parallelism.** `PARALLEL_JOBS` (or `-c`) controls how many domains are worked
 concurrently. It multiplies against each tool's own threading, so raising both

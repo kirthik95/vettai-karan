@@ -55,7 +55,9 @@ SUBJS_ALLOW_THIRD_PARTY="${SUBJS_ALLOW_THIRD_PARTY:-false}"
 SECRETFINDER_PATH="${SECRETFINDER_PATH:-}"
 SECRETFINDER_MAX="${SECRETFINDER_MAX:-500}"
 THREADS="${THREADS:-50}"              # per-tool internal threads (httpx, nuclei)
-RATE="${RATE:-150}"                   # requests/second cap
+RATE="${RATE:-30}"                    # requests/second cap - conservative by
+                                      # default; raise with -R when the program
+                                      # permits it
 TIMEOUT="${TIMEOUT:-10}"              # per-request timeout, seconds
 PARALLEL_JOBS="${PARALLEL_JOBS:-8}"   # xargs -P fan-out for per-domain work
 KATANA_DEPTH="${KATANA_DEPTH:-3}"
@@ -188,7 +190,7 @@ Usage: recon.sh [options]
   -g <orgs>      Comma-separated GitHub orgs for TruffleHog
   -o <dir>       Output directory (default: recon_<timestamp>)
   -c <n>         Parallel jobs for per-domain fan-out (default: 8)
-  -R <n>         Requests/second rate limit (default: 150)
+  -R <n>         Requests/second rate limit (default: 30)
   -r             Resume: skip steps already marked complete in the output dir
   -n             Dry run: print the plan without executing anything
   -h             Show this help
