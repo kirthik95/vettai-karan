@@ -193,6 +193,7 @@ Usage: recon.sh [options]
   -R <n>         Requests/second rate limit (default: 30)
   -r             Resume: skip steps already marked complete in the output dir
   -n             Dry run: print the plan without executing anything
+  -p             Passive only: no packets are sent to target infrastructure
   -h             Show this help
 
 Environment overrides:
@@ -227,8 +228,9 @@ GITHUB_ORGS=""
 OUTPUT_BASE=""
 RESUME=false
 DRY_RUN=false
+PASSIVE=false
 
-while getopts "u:t:g:o:c:R:rnh" opt; do
+while getopts "u:t:g:o:c:R:rnph" opt; do
     case "$opt" in
         u) TARGETS+=("$OPTARG") ;;
         t)
@@ -251,6 +253,7 @@ while getopts "u:t:g:o:c:R:rnh" opt; do
         R) RATE="$OPTARG" ;;
         r) RESUME=true ;;
         n) DRY_RUN=true ;;
+        p) PASSIVE=true ;;
         h) usage; exit 0 ;;
         *) usage; exit 1 ;;
     esac
@@ -332,6 +335,25 @@ if [[ "$RESUME" == true && "$PREV_STATE_VERSION" != "$SCRIPT_STATE_VERSION" ]]; 
 fi
 printf '%s\n' "$SCRIPT_STATE_VERSION" > "$STATE_DIR/version"
 
+# A passive run completes only part of the pipeline - step 4, for instance,
+# fetches archives but never crawls. Resuming that directory in active mode
+# would treat those partial steps as finished, so the markers are discarded.
+CURRENT_MODE=active
+if [[ "$PASSIVE" == true ]]; then CURRENT_MODE=passive; fi
+PREV_MODE=""
+if [[ -f "$STATE_DIR/mode" ]]; then
+    PREV_MODE="$(cat "$STATE_DIR/mode" 2>/dev/null || true)"
+fi
+if [[ "$RESUME" == true && -n "$PREV_MODE" && "$PREV_MODE" != "$CURRENT_MODE" ]]; then
+    if compgen -G "$STATE_DIR/[0-9][0-9].done" >/dev/null 2>&1; then
+        warn "Output dir was produced by a $PREV_MODE run, resuming as $CURRENT_MODE."
+        warn "Discarding step markers - partial steps would otherwise be treated as complete."
+        rm -f "$STATE_DIR"/[0-9][0-9].done
+    fi
+fi
+printf '%s
+' "$CURRENT_MODE" > "$STATE_DIR/mode"
+
 # Notifications are opt-in and never fire during a dry run.
 if [[ -n "$TELEGRAM_BOT_TOKEN" && -n "$TELEGRAM_CHAT_ID" && "$DRY_RUN" != true ]]; then
     NOTIFY_ENABLED=true
@@ -403,9 +425,16 @@ dry_note() {
 }
 
 run_step() {
-    local num="$1" name="$2" fn="$3"
+    local num="$1" name="$2" fn="$3" kind="${4:-active}"
     local marker
     marker="$STATE_DIR/$(printf '%02d' "$num").done"
+
+    # Active steps touch the target. Passive mode returns before they run and
+    # deliberately writes no completion marker - the step was skipped, not done.
+    if [[ "$PASSIVE" == true && "$kind" == "active" ]]; then
+        log "Step $num: $name -- skipped (passive mode)"
+        return 0
+    fi
 
     if [[ "$RESUME" == true && -f "$marker" ]]; then
         log "Step $num: $name -- skipped (already complete)"
@@ -504,13 +533,20 @@ step_httpx() {
 # Step 4: Crawl live hosts + collect historical URLs
 # ----------------------------------------------------------------------
 step_crawl() {
-    if dry_note "katana on live hosts + gau/waybackurls/CDX for ${#TARGETS[@]} domain(s)"; then return 0; fi
+    if [[ "$PASSIVE" == true ]]; then
+        if dry_note "archives only (gau/waybackurls/CDX) for ${#TARGETS[@]} domain(s) - no katana"; then return 0; fi
+    else
+        if dry_note "katana on live hosts + gau/waybackurls/CDX for ${#TARGETS[@]} domain(s)"; then return 0; fi
+    fi
 
     local wd="$TMP/urls"
     mkdir -p "$wd"
 
     # Crawl only the hosts httpx confirmed alive, using the scheme it confirmed.
-    if [[ -s "$HTTPX_FILE" ]]; then
+    if [[ "$PASSIVE" == true ]]; then
+        : > "$wd/katana.txt"
+        log "  Passive mode - skipping katana crawl, archives only"
+    elif [[ -s "$HTTPX_FILE" ]]; then
         katana -list "$HTTPX_FILE" -silent -d "$KATANA_DEPTH" -c "$KATANA_CONC" \
                -p "$KATANA_CONC" -rate-limit "$RATE" -timeout "$TIMEOUT" \
                > "$wd/katana.txt" 2>/dev/null || true
@@ -1087,28 +1123,30 @@ else
     warn "Telegram notifications: off (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)"
 fi
 if [[ "$DRY_RUN" == true ]]; then warn "DRY RUN - no requests will be sent"; fi
+if [[ "$PASSIVE" == true ]]; then
+    warn "PASSIVE MODE - third-party sources only, nothing is sent to target infrastructure"
+fi
 if [[ "$RESUME" == true ]]; then log "Resume mode enabled"; fi
 
-run_step  1 "Subdomain enumeration"      step_subs
-run_step  2 "DNS resolution"             step_resolve
-run_step  3 "HTTP probing"               step_httpx
-run_step  4 "Crawling and archive URLs"  step_crawl
-run_step  5 "subjs JS discovery"         step_subjs
-run_step  6 "Extracting JS files"        step_extract_js
-run_step  7 "jsecrets scan"              step_jsecrets
-run_step  8 "Shodan IP enumeration"      step_shodan
-run_step  9 "IP probing / MAJOR-HTTPX"   step_ip_probe
-run_step 10 "Crawling IP endpoints"      step_crawl_ips
-run_step 11 "Merging and deduplicating"  step_merge_urls
-run_step 12 "gf pattern tagging"         step_gf
-run_step 13 "Nuclei XSS fuzzing"         step_nuclei_xss
-run_step 14 "Dalfox XSS scan"            step_dalfox
-run_step 15 "TruffleHog GitHub scan"     step_trufflehog
-run_step 16 "Combining JS lists"         step_combine_js
-run_step 17 "Nuclei JS exposures"        step_nuclei_js
-run_step 18 "SecretFinder scan"          step_secretfinder
-run_step 19 "Sensitive file discovery"   step_sensitive_files
-run_step 20 "Nuclei main scan"           step_nuclei_main
-run_step 21 "Summary report"             step_summary
-
+run_step  1 "Subdomain enumeration"      step_subs        passive
+run_step  2 "DNS resolution"             step_resolve     active
+run_step  3 "HTTP probing"               step_httpx       active
+run_step  4 "Crawling and archive URLs"  step_crawl       passive
+run_step  5 "subjs JS discovery"         step_subjs       active
+run_step  6 "Extracting JS files"        step_extract_js  passive
+run_step  7 "jsecrets scan"              step_jsecrets    active
+run_step  8 "Shodan IP enumeration"      step_shodan      passive
+run_step  9 "IP probing / MAJOR-HTTPX"   step_ip_probe    active
+run_step 10 "Crawling IP endpoints"      step_crawl_ips   active
+run_step 11 "Merging and deduplicating"  step_merge_urls  passive
+run_step 12 "gf pattern tagging"         step_gf          passive
+run_step 13 "Nuclei XSS fuzzing"         step_nuclei_xss  active
+run_step 14 "Dalfox XSS scan"            step_dalfox      active
+run_step 15 "TruffleHog GitHub scan"     step_trufflehog  passive
+run_step 16 "Combining JS lists"         step_combine_js  passive
+run_step 17 "Nuclei JS exposures"        step_nuclei_js   active
+run_step 18 "SecretFinder scan"          step_secretfinder    active
+run_step 19 "Sensitive file discovery"   step_sensitive_files active
+run_step 20 "Nuclei main scan"           step_nuclei_main active
+run_step 21 "Summary report"             step_summary     passive
 log "Recon complete. Output: $PWD"

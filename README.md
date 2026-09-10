@@ -26,6 +26,7 @@ Requires **bash 4+** (bash 5 recommended). Linux or WSL.
 - [Usage](#usage)
 - [Pipeline reference](#pipeline-reference)
 - [Output files](#output-files)
+- [Passive mode](#passive-mode)
 - [Resume and dry run](#resume-and-dry-run)
 - [Tuning](#tuning)
 - [Troubleshooting](#troubleshooting)
@@ -289,6 +290,7 @@ invalidates it immediately.
 | `-R <n>` | Requests per second. Default 30 |
 | `-r` | Resume, skipping steps already complete |
 | `-n` | Dry run — print the plan, send nothing |
+| `-p` | Passive only — nothing is sent to target infrastructure |
 | `-h` | Help |
 
 ### Examples
@@ -411,6 +413,63 @@ Everything lands in `recon_<timestamp>/` (or your `-o` directory).
 | `NUKE-MAIN.txt` | Main nuclei scan, critical/high/medium |
 | `trufflehog.txt` | GitHub org secrets |
 | `.state/` | Resume markers, target list, notification history |
+
+---
+
+## Passive mode
+
+`-p` restricts the run to third-party sources. Nothing the script sends reaches
+the target's infrastructure — no HTTP probing, no crawling, no DNS resolution,
+no scanning. Useful when a program prohibits automated scanning, when you are
+building an asset inventory before asking for permission, or when you want to
+know what is publicly exposed without touching anything.
+
+```bash
+./recon.sh -u example.com -p
+```
+
+### What runs
+
+| # | Step | Source contacted |
+|---|---|---|
+| 1 | Subdomain enumeration | subfinder APIs, crt.sh — third-party |
+| 4 | Archive URLs | archive.org / gau — katana disabled |
+| 6 | JS extraction | local; lists JS URLs, fetches none |
+| 8 | Shodan | Shodan's database |
+| 11 | URL merge | local |
+| 12 | gf tagging | local |
+| 15 | TruffleHog | GitHub |
+| 16 | JS list merge | local |
+| 21 | Summary | local |
+
+### What is skipped
+
+Steps 2, 3, 5, 7, 9, 10, 13, 14, 17, 18, 19 and 20 — every step that sends a
+packet to the target. Each logs `skipped (passive mode)` rather than silently
+doing nothing.
+
+DNS resolution is deliberately excluded. Lookups reach the target's
+authoritative nameservers and appear in their logs, so `dnsx` would break the
+guarantee. The trade-off is that `sub.txt` is a candidate list, not a confirmed
+one.
+
+### Output
+
+An asset inventory: subdomains, archived URLs, the JS URL list, gf-tagged
+candidates, Shodan IPs, and GitHub secrets. Everything except live-host
+confirmation and vulnerability findings.
+
+### Mixing modes
+
+A passive run records `.state/mode`. Resuming that directory in active mode
+discards the step markers and starts over, because a passive step 4 fetched
+archives but never crawled — treating it as complete would silently skip the
+crawl. You will see:
+
+```
+[!] Output dir was produced by a passive run, resuming as active.
+[!] Discarding step markers - partial steps would otherwise be treated as complete.
+```
 
 ---
 
